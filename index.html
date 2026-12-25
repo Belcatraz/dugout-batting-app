@@ -107,7 +107,7 @@ dialog::backdrop{background:#07131acc}
 }
 @media(max-height:420px){#app{height:auto}.scroll{overflow:visible}}
 
-.slot{gap:4px;margin-bottom:4px}.slot input{width:32px;margin:0}.slot button{min-width:44px}.slot .more{flex:1;text-align:left}
+.slot{gap:4px;margin-bottom:4px}.slot input{width:44px;margin:0;flex:none;padding:0}.slot button{min-width:44px}.slot .more{flex:1;text-align:left}
 .board{font-weight:850;font-size:.88rem;border-bottom:1px solid var(--rule);padding:3px 0}
 .scoring .hero{padding:5px 8px}.scoring h1{font-size:1.4rem}
 .scoring .grid{grid-template-columns:repeat(3,1fr);gap:5px}
@@ -127,6 +127,76 @@ dialog::backdrop{background:#07131acc}
 .moves .runner{border-top:1px solid #cad0d5;padding-top:3px;margin:0 0 3px}
 .moves .runner select{font-size:.9rem}
 @media(max-height:700px){.moves .runner{border:0;padding:0;margin:1px 0}.moves{padding:1px 6px}}
+
+:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
+.pitch:focus-visible,.review:focus-visible,nav button:focus-visible{outline-offset:-3px}
+header:has(.brand:only-child){padding-block:9px}
+.row>.full{flex:1}
+.row>button:not(.full,.more){flex-shrink:0}
+.slot button:not(.more){width:44px}
+.setup{display:flex;gap:10px;align-items:center}
+.setup .save{flex:1}
+@media(max-width:280px){.setup{display:block}}
+.board .more{min-width:52px}
+.recover{display:flex;justify-content:space-between;align-items:center;gap:5px}
+.recover small{flex:1}
+.recover button{max-width:32%}
+.setup .more{flex-shrink:0}
+.setup .secondary{font-size:.875rem;flex-shrink:0}
+.board .spot{color:var(--blue)}
+.scoring .board{padding:0}
+.scoring .board>.recover{min-height:44px}
+.scoring .board>.recover:has(small:only-child){min-height:26px}
+#live{width:min(100%,38.95dvh)}
+.scoring .board>small{padding-block:3px}
+.scoring details[open]{padding-bottom:4px}
+@media(max-width:355px){.setup{gap:5px}.setup button{font-size:.9rem}}
+
+.board small{display:block;color:var(--ink)}
+.recover small span{display:inline-block;max-width:100%}
+.moves .runner span{flex:1}
+.runner select{flex:none}
+.scored,.scored select{color:#135628;background:#eaf5e9}
+.scored select{border-color:currentColor}
+.scoring summary{cursor:pointer;min-height:44px;padding:11px 0;font-weight:800;color:var(--blue)}
+.scoring details[open] summary{padding-bottom:4px}
+.scoring .step strong{font-size:.84rem}
+.review th,.review td{padding:2px 4px}
+.row>[data-do=csv]{flex:none}
+@media(max-width:280px){.setup .secondary{width:100%}}
+
+.review button{font-size:.875rem}
+.review thead{background:#ede7d8}
+.statsBar{display:flex;align-items:center;gap:6px}
+.statsBar>*{flex:1;margin:0}
+.statsBar .switch{gap:3px;flex:1.28}
+.statsBar button{padding:2px}
+.statsBar .chosen:before{display:none}
+.boxHeading h1{margin:0}
+.boxHeading button{flex:none}
+.boxHeading{margin-bottom:6px;flex-wrap:wrap}
+.charthead .more{flex:none}
+@container (width < 17rem){
+ .statsBar,.brand{display:block}
+ .slot .more{flex-basis:100%}
+ .moves .runner span{flex-basis:100%}
+ .scoring .hero{grid-template-columns:1fr}
+ .review :is(td,th):first-child{position:static}
+ .scoring .grid{grid-template-columns:1fr}
+ .step{flex-wrap:wrap}
+ .step strong{min-width:48px}
+ .hero button{width:100%}
+}
+.scopeTitle{font-size:1.28rem}
+.scopeNote{display:block;font-weight:750;margin-top:5px}
+.review.compact table{table-layout:fixed;font-size:.875rem;white-space:normal}
+.review.compact :is(td,th){padding:3px 1px;text-align:center}
+.review.compact :is(td,th):first-child{width:28%;min-width:0;text-align:left;position:static}
+.review.compact :is(td,th):nth-child(5){width:18%}
+.review.compact :is(td,th):nth-child(7){width:13%}
+.review.compact :is(td,th):nth-child(n+8){display:none}
+.review.compact button{max-width:100%;padding-inline:0}
+@container (width < 17rem){.review.compact table{min-width:272px}}
 </style>
 <main><div id="warning" hidden role="alert"></div><div id="app"></div></main>
 <div id="toast" role="status" hidden></div><dialog id="modal"></dialog>
@@ -281,10 +351,11 @@ function commit(change,restore=false){
 }
 const game=()=>data.games[data.current]
 const blank=()=>({p:game()?.next??0,r:-1,rbi:0,loc:null})
-let page=game()?0:3, draft=blank(), editing=-1,scope=0,player='',filter=0,setup=false
+let quickEdit=false
+let page=game()?(game().closed?2:0):3, draft=blank(), editing=-1,scope=0,player='',filter=0,setup=false
 function navigate(i){
  if((editing>=0||draft.r>=0||draft.loc||draft.finish||draft.misplay||draft.rbi||setup)&&!confirm('Discard unsaved changes?'))return
- statsTeam='';statsGame=-1;scope=0;page=i;editing=-1;draft=blank();setup=false;player='';filter=0;role=0;render();toTop()
+ quickEdit=false;statsTeam='';statsGame=-1;scope=0;page=i;editing=-1;draft=blank();setup=false;player='';filter=0;role=0;render();toTop()
 }
 function popup(html){$('modal').innerHTML=html+btn('Close','close','full');$('modal').showModal()}
 let toastTimer,role=0
@@ -295,14 +366,29 @@ function notify(text){
 }
 function render(){
  const g=game(),top=document.querySelector('.scroll')?.scrollTop||0
- const save=g?.closed?btn('View box score','nav:2','primary save'):draft.r<0?'':btn((editing>=0?'Update ':'Save ')+results[draft.r].toLowerCase()+(draft.moves?'<small>'+scorers(draft).length+' runs · '+draft.rbi+' RBI</small>':''),'save','primary save')
- $('app').innerHTML=`<div class="scroll"><header><div class="brand">DUGOUT <span>SCOREBOOK</span></div>${btn('★ Favorite','favorite')}</header>
- <section>${page===3?games():page===2?stats():page===1?log():score()}</section></div>
- <footer>${page===0&&save?'<div class="dock">'+save+'</div>':''}
+ const focus=document.activeElement
+ const previous=focus.id?'#'+focus.id:focus.dataset.run!=null?'[data-run="'+focus.dataset.run+'"]':focus.dataset.do?'[data-do="'+focus.dataset.do+'"]':''
+ const expanded=document.querySelector('.scoring details')?.open??(editing>=0)
+ const playDisabled=setup&&!roster.players.some(p=>p.active&&!p.removed)?'disabled':''
+ const runs=draft.moves?scorers(draft).length:0
+ const save=g?.closed?btn('View box score','nav:2','primary save'):draft.r<0?'':btn((editing>=0?'Update ':'Save ')+results[draft.r].toLowerCase()+(draft.moves?'<small>'+runs+' run'+(runs===1?'':'s')+' · '+draft.rbi+' RBI</small>':''),'save','primary save')
+ $('app').innerHTML=`<div class="scroll"><header><div class="brand">DUGOUT <span>SCOREBOOK</span></div>${data.teams.some(t=>t.players.length)&&!setup?btn('★ Favorite','favorite'):''}</header>
+ <section tabindex="-1">${page===3?games():page===2?stats():page===1?log():score()}</section></div>
+ <footer>${setup?'<div class="dock setup">'+btn('Cancel','cancel','more')+(starting?btn('Start game','start','primary save',playDisabled):btn('Save team','start','secondary')+btn('Save &amp; play','playNow','primary save',playDisabled))+'</div>':page===0&&save?'<div class="dock'+(editing>=0?' setup':'')+'">'+(editing>=0?btn('Cancel edit','cancel','more'):'')+save+'</div>':''}
  <nav>${['Score','Log','Stats','Games'].map((x,i)=>btn('<span aria-hidden="true">'+['●','☰','◕','▦'][i]+'</span>'+x,'nav:'+i,page===i?'active':'',!g&&i!==3?'disabled':page===i?'aria-current="page"':'')).join('')}</nav></footer>`
  document.querySelector('.scroll').scrollTop=top
+ const disclosure=document.querySelector('.scoring details')
+ if(disclosure)disclosure.open=expanded
+ const next=previous&&document.querySelector('#app '+previous)
+ if(next&&!next.disabled&&next.getClientRects().length)next.focus({preventScroll:true})
+ else if(previous)document.querySelector('section').focus({preventScroll:true})
 }
-function toTop(){document.querySelector('.scroll').scrollTop=0}
+function toTop(){
+ document.querySelector('.scroll').scrollTop=0
+ window.scrollTo(0,0)
+ const target=document.querySelector('section h1')||document.querySelector('section')
+ target.tabIndex=-1;target.focus({preventScroll:true})
+}
 
 let roster=null,teamIndex=-1,titleText='',starting=false,statsTeam='',suggested=false
 const teamOf=g=>data.teams.find(t=>t.id===g.team)
@@ -325,25 +411,25 @@ function lineup(){
  return '<h1>'+(starting?'New game':teamIndex<0?'Create team':'Edit team')+'</h1>'+
  (starting?'<label>Game name<input id="title" maxlength="80" value="'+esc(titleText)+'"></label>':'')+
  '<label>Team name<input id="teamName" maxlength="80" value="'+esc(roster.name)+'"></label>'+
- '<h2>Batting order</h2><p class="note">Check who’s playing. Arrows change the saved order. Tap a name to rename or remove. Existing games keep their lineups.</p>'+
+ '<h2>Batting order</h2><p class="note">Check players to include. Use arrows to reorder or tap a name to edit. Past games stay unchanged.</p>'+
  roster.players.map((p,i)=>p.removed?'':'<div class="row slot"><input type="checkbox" aria-label="Active '+esc(p.name)+'" data-active="'+i+'" '+(p.active?'checked':'')+'>'+
- btn(esc(display(roster.players,p)),'rename:'+i,'more')+btn('↑','up:'+i,'','aria-label="Move up" '+(p===active[0]?'disabled':''))+btn('↓','down:'+i,'','aria-label="Move down" '+(p===active.at(-1)?'disabled':''))+'</div>').join('')+
- btn('+ Add players','add','full')+
- roster.players.map((p,i)=>p.removed?btn('Re-add '+esc(display(roster.players,p)),'readd:'+i,'full more'):'').join('')+
- btn(starting?'Start game':'Save team','start','primary full save')+btn('Cancel','cancel','full')
+ btn(esc(display(roster.players,p)),'rename:'+i,'more')+btn('↑','up:'+i,'','aria-label="Move ' +esc(display(roster.players,p))+' up" '+(p===active[0]?'disabled':''))+btn('↓','down:'+i,'','aria-label="Move ' +esc(display(roster.players,p))+' down" '+(p===active.at(-1)?'disabled':''))+'</div>').join('')+
+ btn('+ Add players','add',active.length?'full':'primary full')+
+ roster.players.map((p,i)=>p.removed?btn('Re-add '+esc(display(roster.players,p)),'readd:'+i,'full more'):'').join('')
 }
+function hasRecovery(){try{return !!localStorage.getItem(key+'-previous')}catch{return false}}
 function games(){
  if(setup)return lineup()
  return `<h1>${game()?'Season games':'Ready for first pitch?'}</h1>
- ${game()&&!game().closed?btn('Resume · '+esc(game().title),'open:'+data.current,'primary full save'):''}
- ${btn('+ New game','new','full')}
- <div class="panel"><h2>Saved teams</h2>${data.teams.map((t,i)=>'<div class="row">'+btn(esc(t.name)+' · Play','play:'+i,'full')+btn('Edit','team:'+i)+'</div>').join('')}${btn('+ Create team','team:-1','full more')}</div>
+ ${game()?btn((game().closed?'Box score · ':'Resume · ')+esc(game().title),game().closed?'nav:2':'open:'+data.current,'primary full save'):''}
+ ${btn(data.teams.length?'+ New game':'New game · set up team','new',game()?'full':'primary full save')}
+ <div class="panel">${data.teams.length?'<h2>Saved teams</h2>':'<small>Preparing for later?</small>'}${data.teams.map((t,i)=>'<div class="row">'+btn(esc(t.name)+' · Play','play:'+i,'full')+btn('Edit','team:'+i,'','aria-label="Edit '+esc(t.name)+'"')+'</div>').join('')}${btn('+ Create team','team:-1','full more')}</div>
  ${!data.teams.length?btn('Fill sample lineup','sample','full')+'<p class="note">Sample names are fictional. Starting a game adds it to this season.</p>':''}
- ${data.games.map((g,i)=>btn(esc(g.title)+'<small>'+esc(teamOf(g).name)+' · '+g.events.length+' plays · '+(g.closed?'Finished · View':data.current===i?'Active · Resume':'In progress · Open')+'</small>','open:'+i,'game full '+(data.current===i?'chosen':''))).reverse().join('')}
+ ${data.games.map((g,i)=>i===data.current&&!g.closed?'':btn(esc(g.title)+'<small>'+esc(teamOf(g).name)+' · '+g.events.length+' plays · '+(g.closed?'Finished · Box score':data.current===i?'Active · Resume':'In progress · Open')+'</small>','open:'+i,'game full '+(data.current===i?'chosen':''))).reverse().join('')}
  <div class="panel"><h2>Season backup</h2><p class="note">Saved in this browser only. Export after each game and before clearing browser data. A backup includes player names.</p>
- ${btn('Export JSON','export','full',''+(!data.teams.length||locked?'disabled':''))}${btn('Restore from file','restore','full')}
+ ${data.teams.length&&!locked?btn('Export JSON','export','full'):''}${btn('Restore from file','restore','full')}
  <input type="file" id="file" accept=".json,application/json" style="display:none">
- ${btn('Recover pre-restore copy','recover','full')}</div>`
+ ${hasRecovery()?btn('Recover pre-restore copy','recover','full'):''}</div>`
 }
 const labels={landing:'Observed landing',fielded:'First fielded / caught',finish:'Finish / recovery',legacy:'Legacy · unknown kind'}
 function kind(e){return e.locKind==='landing'||e.locKind==='fielded'?e.locKind:'legacy'}
@@ -370,12 +456,12 @@ function decisions(g,e,s){
  if(!e.moves)return '<small>Older play · runners unknown. Original RBI can be corrected.</small>'
  const third=s.outs+e.moves.filter(m=>m.to===5).length>=3
  const rows=e.moves.map(({p,from,to},i)=>{
-  const picks=from?[from,...[1,2,3].filter(n=>n>from),4,5,...(third||to===6?[6]:[])]:[4,8].includes(e.r)?[5]:e.r===3?[4]:[1,2,3,4,5].filter(n=>e.r>=4||n>e.r)
-  return '<div class="row runner"><span>'+nameAt(g,p)+' <small>· '+(from?from+'B':'Bat')+'</small></span><select aria-label="Destination for '+nameAt(g,p)+'" data-run="'+i+'">'+picks.map(n=>'<option value="'+n+'" '+(n===to?'selected':'')+'>'+(n===from?'Hold · '+n+'B':dest[n])+'</option>').join('')+'</select></div>'
+  const picks=e.r===3?[4]:from?[from,...[1,2,3].filter(n=>n>from),4,5,...(third||to===6?[6]:[])]:[4,8].includes(e.r)?[5]:[1,2,3,4,5].filter(n=>e.r>=4||n>e.r)
+  return '<div class="row runner '+(to===4&&scorers(e).includes(e.moves[i])?'scored':'')+'"><span>'+nameAt(g,p)+' <small>· '+(from?from+'B':'Bat')+'</small></span><select aria-label="Destination for '+nameAt(g,p)+'" data-run="'+i+'">'+picks.map(n=>'<option value="'+n+'" '+(n===to?'selected':'')+'>'+(n===from?'Hold · '+n+'B':dest[n])+'</option>').join('')+'</select></div>'
  }).join('')
  let error=''
  try{advance(structuredClone(s),e)}catch(err){error=err.message}
- return '<div class="panel moves"><div class="row"><b>'+(suggested?'Suggested · check':'Destinations')+'</b>'+btn('Reset picks','suggest','more')+'</div>'+rows+
+ return '<div class="panel moves"><div class="row"><b>'+(suggested?'Check runners':'Destinations')+'</b>'+(suggested?'':btn('Reset picks','suggest','more'))+'</div>'+rows+
  (third?'<small>Third out clears bases.</small>'+timing(e,g):'')+
  (error?'<p class="red" role="alert">'+esc(error)+'</p>':'')+'</div>'
 }
@@ -383,31 +469,44 @@ function score(){
  const g=game(),e=draft,last=g.events.at(-1),s=state()
  if(g.closed)return '<h1>'+esc(g.title)+'</h1><p>Finished · scoring locked</p>'+btn('Reopen game','status','full')
  const end=g.breaks.includes(g.events.length)
- const tools=editing>=0?btn('Cancel edit','cancel','full'):'<div class="row">'+(last||end?btn(end?'Undo inning':'Undo last','undo','more'):'')+(!end?btn('New inning','inning','more'):'')+btn('Finish game','status','more')+'</div>'
- if(s.unknown&&editing<0)return '<h1>'+esc(g.title)+'</h1><p>Older plays have no runner records. Start a fresh inning to track bases, outs and runs. Previous runs remain unknown.</p>'+tools
+ const editLast=editing<0&&last&&!e.loc&&!e.finish&&!e.misplay&&!e.rbi&&!end?btn('Edit last','editLast','more'):''
+ const undo=editing<0&&(last||end)?btn(end?'Undo inning':'Undo last','undo','more'):''
+ const tools=editing>=0?'':'<div class="row">'+(!end?btn('New inning','inning','more'):'')+btn('Finish game','status','more')+'</div>'
+ if(s.unknown&&editing<0)return '<h1>'+esc(g.title)+'</h1><p>Older plays have no runner records. Start a fresh inning to track bases, outs and runs. Previous runs remain unknown.</p>'+undo+tools
  const live=e.r<0
  return `<div class="scoring">
- <div class="hero"><div class="num">${e.p+1}</div><div><div class="tag">${editing>=0?'Edit play '+(editing+1):'At bat · Next '+nameAt(g,(e.p+1)%g.order.length)}</div><h1>${nameAt(g,e.p)}${g.ids[e.p]===data.star?' ★':''}</h1></div>${btn('Change','pick')}</div>
+ <div class="hero"><div class="num">${e.p+1}</div><div><div class="tag">${editing>=0?'Edit play '+(editing+1):'At bat · Next '+nameAt(g,(e.p+1)%g.order.length)}</div><h1>${nameAt(g,e.p)}${g.ids[e.p]===data.star?' ★':''}</h1></div>${btn('Change','pick','','aria-label="Change batter"')}</div>
  <div class="board">${s.unknown?'Older play · inning unknown':(g.legacy?'Tracked ':'')+'Inning '+s.frame+' · '+s.outs+' out · '+s.runs+' runs ('+s.frameRuns+' this inning)'}
- ${live?'<br><small>'+(runners(s).map(m=>m.from+'B '+nameAt(g,m.p)).join(' · ')||'Bases empty')+'</small>':''}</div>
- ${live?`<div>${field(e.loc?[{loc:e.loc,type:kind(e)}]:[],true).replace('id="field"','id="live"')}
- <div class="row"><small role="status">${e.loc?'✓ '+zone(e.loc):'Tap first spot or skip to result'}</small>${btn(e.locKind==='landing'?'Landing ⇄':'First fielded ⇄','toggle','more')}</div></div>`:''}
+ ${live?'<div class="recover"><small>'+(runners(s).map(m=>'<span>'+m.from+'B '+nameAt(g,m.p)+'</span>').join(' · ')||'Bases empty')+'</small>'+editLast+undo+'</div>':e.loc?'<small class="spot">'+labels[kind(e)]+' · '+zone(e.loc)+'</small>':''}</div>
+ ${live?`<div>${field(e.loc?[{loc:e.loc,type:kind(e)}]:[],true,s.bases).replace('id="field"','id="live"')}
+ <div class="row"><small role="status">${e.loc?'✓ '+zone(e.loc)+' · Pick result':'Tap field or skip to result'}</small>${btn(e.locKind==='landing'?'Landing ⇄':'First fielded ⇄','toggle','more')}</div></div>`:''}
  ${!live?decisions(g,e,s)+
- '<div class="step">'+btn('−','minus','','aria-label="Decrease RBI"')+'<strong>'+e.rbi+' RBI · '+(e.moves&&!e.manual&&e.rbi?'suggested':'manual')+'</strong>'+btn('+','plus','','aria-label="Increase RBI"')+'</div>':''}
- ${!live?'<div class="tag">Change result · resets destinations</div>':''}
+ '<div class="step">'+btn('−','minus','','aria-label="Decrease RBI"')+'<strong>'+e.rbi+' RBI · '+(e.moves&&!e.manual?'suggested':'manual')+'</strong>'+btn('+','plus','','aria-label="Increase RBI"')+'</div>':''}
+ ${!live?'<details><summary>'+results[e.r]+' · Change result</summary><div class="tag">Changing resets destinations</div>':''}
  <div class="grid">${['Single','Double','Triple','Home run','Out','On error','Walk','Hit batter','Strikeout'].map((x,i)=>btn(x,'result:'+i,(e.r===i?'chosen ':'')+([4,8].includes(i)?'out':''),'aria-pressed="'+(e.r===i)+'"')).join('')}</div>
  ${runners(s).length||e.r===9?btn('Runner out · batter safe (choice)','result:9',e.r===9?'chosen':'more'):''}
- ${!live? (contact(e.r)?'<div class="pair">'+btn(e.loc?labels[kind(e)]+' · '+zone(e.loc):'Add first spot','location','optional')+btn(e.finish?'Finish · '+zone(e.finish):'Add finish spot','finish','optional')+btn(e.misplay?'✓ Misplay':'Misplay?','misplay','optional '+(e.misplay?'flagged':''))+btn('Back to field','unpick','more')+'</div>':btn('Back to field','unpick','more')):''}
- ${tools}<small>${esc(teamOf(g).name)} · ${esc(g.title)}${last?' · Last '+nameAt(g,last.p)+' '+codes[last.r]:''}</small></div>`
+ ${!live?'</details>':''}
+ ${!live? (contact(e.r)?'<div class="pair">'+btn(e.loc?'Edit first spot':'Add first spot','location','optional')+btn(e.finish?'Finish · '+zone(e.finish):'Add finish spot','finish','optional')+btn(e.misplay?'✓ Misplay':'Misplay?','misplay','optional '+(e.misplay?'flagged':''))+btn('Back to field','unpick','more')+'</div>':btn('Back to field','unpick','more')):''}
+ ${live?tools:''}<small>${esc(teamOf(g).name)} · ${esc(g.title)}${last?' · Last '+nameAt(g,last.p)+' '+codes[last.r]:''}</small></div>`
 }
 function log(){
  const g=game()
  return '<h1>'+esc(g.title)+'</h1><p class="note">'+g.events.length+' plays · '+replay(g).runs+' tracked runs'+(g.legacy?' · Older runs unknown':'')+'</p>'+g.events.map((e,i)=>`<div class="line row"><div><strong>${i+1}. ${nameAt(g,e.p)}${g.ids[e.p]===data.star?' ★':''}</strong><small><b class="red">${results[e.r]}</b> · ${e.rbi} RBI</small>
  ${e.moves?'<b>'+(g.legacy?'Tracked inning ':'Inning ')+e.frame+' · '+scorers(e).length+' runs</b><small>'+e.moves.map(m=>nameAt(g,m.p)+' → '+(m.to===4&&!scorers(e).includes(m)?'Crossed · no run':dest[m.to])).join('<br>')+'</small>':'<small>Inning and runs unknown</small>'}
- <small>${details(e)}</small></div>${g.closed?'':btn('Edit','edit:'+i)}</div>`).reverse().join('')
+ <small>${details(e)}</small></div>${g.closed?'':btn('Edit','edit:'+i,'','aria-label="Edit play '+(i+1)+' for '+nameAt(g,e.p)+'"')}</div>`).reverse().join('')
 }
 
-function field(points,interactive=false){
+function groupSymbol(type,n){
+ const symbol={
+  fielded:'<circle r="12"/>',
+  landing:'<path d="M0 -15L15 0 0 15 -15 0Z"/>',
+  finish:'<rect x="-11" y="-11" width="22" height="22" fill="#135628"/>',
+  legacy:'<path d="M0 -15L15 11H-15Z" fill="#394353"/>',
+  mixed:'<path d="M-12 -6L0 -14 12 -6V6L0 14 -12 6Z" fill="#632884"/>'
+ }[type]
+ return symbol+'<text text-anchor="middle" y="'+(type==='legacy'?7:4)+'" stroke="none" fill="white" font-size="'+(n>9?9:12)+'" font-weight="900">'+n+'</text>'
+}
+function field(points,interactive=false,bases=[]){
  // Cluster nearby marks for display only. Keep original coordinates for zone totals.
  const groups=[]
  for(const {loc:[x,y],type,flag} of points){
@@ -416,7 +515,7 @@ function field(points,interactive=false){
   if(group){group.n++;group.flag||=flag;if(group.type!==type)group.type='mixed'}
   else groups.push({x:cx,y:cy,type,n:1,flag})
  }
- return `<svg class="pitch" ${interactive?'id="field"':''} viewBox="0 0 320 230" aria-label="Ball field, home plate at bottom">
+ return `<svg class="pitch" ${interactive?'id="field" tabindex="0" role="button"':''} viewBox="0 0 320 230" aria-label="Ball field, home plate at bottom${interactive?'. Enter places a spot in the center. Arrow keys move it.':''}">
  <rect width="320" height="230" rx="12" fill="#204536"/>
  <path d="M160 209L7 56Q160 -42 313 56Z" fill="#699963"/>
  <path d="M160 209L68 117A130 130 0 0 1 252 117Z" fill="#cc9b67"/>
@@ -424,9 +523,10 @@ function field(points,interactive=false){
  <circle cx="160" cy="146" r="11" fill="#cc9b67"/>
  <path d="M7 56L160 209L313 56" stroke="white" fill="none" stroke-width="2"/>
  ${[[160,209],[95,144],[160,79],[225,144]].map(([x,y])=>`<rect x="-5" y="-5" width="10" height="10" transform="translate(${x} ${y}) rotate(45)" fill="white"/>`).join('')}
+ ${bases.map((p,b)=>p==null?'':'<g aria-hidden="true" transform="translate('+[225,160,95][b]+' '+[144,79,144][b]+')"><rect x="-10" y="-10" width="20" height="20" fill="#ffdf55" stroke="#1d2939" stroke-width="3" transform="rotate(45)"/><text text-anchor="middle" y="5" font-size="15" font-weight="900" fill="#1d2939">'+(b+1)+'</text></g>').join('')}
  ${groups.map(({x,y,type,n,flag})=>`<g transform="translate(${x} ${y})" stroke="white" stroke-width="2" fill="#124fbe">
  ${flag?'<circle r="15" fill="none" stroke="#9c1007" stroke-width="4" stroke-dasharray="5 3"/>':''}
- ${n>1?'<rect x="-12" y="-11" width="24" height="22" rx="6" fill="#1d2939"/><text text-anchor="middle" y="5" stroke="none" fill="white" font-size="14" font-weight="900">'+n+'</text>':
+ ${n>1?groupSymbol(type,n):
  type==='landing'?'<path d="M0 -10L10 0 0 10 -10 0Z"/>':type==='finish'?'<rect x="-8" y="-8" width="16" height="16" fill="#135628"/>':type==='legacy'?'<path d="M0 -10L10 8H-10Z" fill="#394353"/>':'<circle r="8"/>'}
  </g>`).join('')}</svg>`
 }
@@ -436,6 +536,7 @@ function picker(){
  const selection=first?['fielded','landing'].map(k=>btn(labels[k],'meaning:'+k,'full '+(meaning===k?'chosen':''))).join(''):''
  const point=spot?[{loc:spot,type:meaning}]:[]
  const m=$('modal'),scroll=m.open?m.scrollTop:0
+ const old=m.open?document.activeElement:null
  m.innerHTML=`<div class="row"><h2>${first?'First ball spot':'Finish spot'}</h2>${btn('Close','close')}</div>
  <p class="note">${first?'Choose what you saw, then tap the field. Skip if unsure.':'Tap where the ball stopped or was recovered. Skip if unsure.'}</p>
  ${selection}${field(point,true)}
@@ -444,6 +545,8 @@ function picker(){
  <div class="pair">${btn('Clear spot','clear')}${btn('Use spot','use','primary',!spot?'disabled':'')}</div>`
  if(!m.open)m.showModal()
  m.scrollTop=scroll
+ if(old?.id==='field')$('field').focus({preventScroll:true})
+ else if(old?.dataset.do)m.querySelector('[data-do="'+old.dataset.do+'"]')?.focus({preventScroll:true})
 }
 function totals(events){
  let H=0,AB=0,RBI=0,XBH=0
@@ -522,17 +625,21 @@ function stats(){
  const innings=new Map()
  if(!scope&&current)for(const e of current.events)if(e.moves)innings.set(e.frame,(innings.get(e.frame)||0)+scorers(e).length)
  const teams=data.teams.filter(t=>data.games.some(g=>g.team===t.id))
- const box=`<label>Team<select id="statsTeam">${options(teams.map(t=>t.name),teams.indexOf(team))}</select></label>
- <div class="switch">${['Game','Season'].map((x,i)=>btn(x,'scope:'+i,i===scope?'chosen':'')).join('')}</div>
- ${scope?'<p>'+gs.length+' games</p>':'<select id="statsGame" aria-label="Game">'+options(list.map(g=>g.title),list.indexOf(current))+'</select>'}
+ const context=esc(team.name)+' · '+(scope?'Season · '+gs.length+(gs.length===1?' game':' games'):esc(current.title))
+ const box=`<div class="row boxHeading"><h1 class="scopeTitle">${scope?'Season totals':'Box score'} · ${esc(team.name)}</h1>
+ ${!scope&&current===game()&&current.closed?btn('Reopen game','status','more'):''}</div>
+ <div class="statsBar"><select aria-label="Team" id="statsTeam">${options(teams.map(t=>t.name),teams.indexOf(team))}</select>
+ <div class="switch">${['Game','Season'].map((x,i)=>btn(x,'scope:'+i,i===scope?'chosen':'','aria-pressed="'+(i===scope)+'"')).join('')}</div></div>
+ ${scope?'':'<select id="statsGame" aria-label="Game">'+options(list.map(g=>g.title),list.indexOf(current))+'</select>'}
  ${innings.size?'<p><b>Runs by '+(all.unknown?'tracked ':'')+'inning</b><br>'+[...innings].map(([i,n])=>'In '+i+' · <b>'+n+'</b>').join(' &nbsp; / &nbsp; ')+'</p>':''}
  <div class="board">${all.H} hits / ${all.AB} AB · ${all.AVG} AVG · ${all.R} runs · ${all.RBI} RBI</div>
  <div class="charthead"><h2>Batting</h2><select id="sort" aria-label="Sort batting">${options(sorts.map(k=>'Sort · '+k),sorts.indexOf(sortBy))}</select></div>
- <small>Tap a player for details. Swipe table for more.</small>
- <div class="review"><table><thead><tr>${columns.map(k=>'<th>'+k+'</th>').join('')}</tr></thead><tbody>${rows.map(row).join('')}</tbody><tfoot>${row(all)}</tfoot></table></div>
+ <small class="scopeNote">${context}</small>
+ <div class="row">${btn('All columns','columns','more','aria-expanded="false"')}${btn('Team CSV','csv','more','aria-label="Download team CSV"')}</div>
+ <div class="review compact" role="region" aria-label="Team batting, select player for details" tabindex="0"><table><thead><tr>${columns.map(k=>'<th>'+k+'</th>').join('')}</tr></thead><tbody>${rows.map(row).join('')}</tbody><tfoot>${row(all)}</tfoot></table></div>
  ${all.unknown?'<p class="note">Older runs and innings unknown (—). * counts tracked runs only.</p>':''}
- ${btn('Download batting CSV','csv','full more')}
- <h2 id="drill">Spot breakdown</h2><select id="player" aria-label="Team or player">${options(['Whole team',...rows.map(r=>r.Player)],rows.indexOf(selected)+1)}</select>`
+
+ <div class="charthead"><h2 id="drill" tabindex="-1">${player?'Player stats':'Team spots'}</h2>${player?btn('↑ Team table','backStats','more'):''}</div><small class="scopeNote">${context}</small><select id="player" aria-label="Team or player">${options(['Whole team',...rows.map(r=>r.Player)],rows.indexOf(selected)+1)}</select>`
 
  const flags=matched.filter(e=>e.misplay)
  const flaggedSet=new Set(flags)
@@ -540,12 +647,14 @@ function stats(){
  <small>${details(e)}${e.finish?'':'<br>Finish not recorded'}</small></div>`:'').join('')).join(''):''
  const eligible=role===4?flags:matched,points=mapped(eligible,role)
  const {H,AB,AVG,RBI,XBH}=totals(events)
- const legend=['● First fielded / caught &nbsp; ◆ Landing','◆ Observed landing','● First fielded / caught','■ Finish / recovery','■ Finish on flagged plays','▲ Unknown original meaning'][role]
+ const legend=['● First fielded / caught &nbsp; ◆ Landing &nbsp; <span style="color:#632884">⬢ Both types</span>','◆ Observed landing','● First fielded / caught','■ Finish / recovery','■ Finish on flagged plays','▲ Unknown original meaning'][role]
  const counts=zones(points)
  return `${box}
  <div class="metrics">${Object.entries({AVG,H,AB,PA:events.length,R:selected.R,RBI,XBH}).map(([k,v])=>`<div class="metric"><small>${k}</small><strong>${v}</strong></div>`).join('')}</div>
- <div class="charthead"><h2>Spray chart</h2><select aria-label="Chart result" id="filter">${options(['All results','Hits only',...results.slice(0,6),results[9]],filter)}</select></div>
- <select aria-label="Point type" id="role">${options(views,role)}</select>
+ <h2>Spray chart</h2>
+ <small class="scopeNote">${context} · ${player?esc(selected.Player):'Whole team'}</small>
+ <label>Result<select id="filter">${options(['All results','Hits only',...results.slice(0,6),results[9]],filter)}</select></label>
+ <label>Point type<select id="role">${options(views,role)}</select></label>
  ${field(points)}<div class="legend" style="color:${role===5?'#394353':role>=3?'#135628':'var(--blue)'}">${legend}</div>
  <p class="note"><strong>${points.length} / ${eligible.length} ${role===4?'flagged plays':'matching balls in play'} mapped</strong> · ${matched.length?flags.length+' flagged in '+matched.length+' balls in play':'No matching contact'}</p>
  <p class="note">Numbers group nearby spots. Dashed red rings mark extra travel. ${role===0?'First spots combine the two labeled observations. Filter above to separate them.':role===5?'Older locations have no confirmed meaning.':'Zones are approximate.'}</p>
@@ -581,7 +690,10 @@ document.addEventListener('change',async ev=>{
   draft.moves[+t.dataset.run].to=+t.value;delete draft.third
   draft.moves.forEach(m=>delete m.count);suggested=false;credit(true);render()
  }
- if(t.dataset.active!=null)roster.players[+t.dataset.active].active=t.checked
+ if(t.dataset.active!=null){
+  roster.players[+t.dataset.active].active=t.checked
+  document.querySelector('.setup .save').disabled=!roster.players.some(p=>p.active&&!p.removed)
+ }
 
  if(t.id==='role'){role=+t.value;render()}
  if(t.id==='filter'){filter=+t.value;render()}
@@ -589,6 +701,17 @@ document.addEventListener('change',async ev=>{
 document.addEventListener('input',({target:t})=>{
  if(t.id==='title')titleText=t.value
  if(t.id==='teamName')roster.name=t.value
+})
+document.addEventListener('keydown',ev=>{
+ const id=ev.target.id
+ if(!['field','live'].includes(id)||!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Enter',' '].includes(ev.key))return
+ ev.preventDefault()
+ if(id==='field'&&!meaning){$('hint').textContent='Choose landing or first fielded / caught above.';return}
+ const [x,y]=(id==='live'?draft.loc:spot)||[160,115],step=ev.shiftKey?1:8
+ const position=[Math.min(320,Math.max(0,x+step*((ev.key==='ArrowRight')-(ev.key==='ArrowLeft')))),
+  Math.min(230,Math.max(0,y+step*((ev.key==='ArrowDown')-(ev.key==='ArrowUp'))))]
+ if(id==='live'){draft.loc=position;draft.locKind||='fielded';render()}
+ else{spot=position;picker()}
 })
 document.addEventListener('click',ev=>{
  const live=ev.target.closest('#live')
@@ -612,8 +735,14 @@ document.addEventListener('click',ev=>{
  switch(act){
  case 'nav':return navigate(i)
  case 'close':return m.close()
- case 'csv':return downloadCSV()
- case 'drill':player=report().rows[i].id;render();$('drill').scrollIntoView();return
+ case 'columns':{
+  const compact=document.querySelector('.review').classList.toggle('compact')
+  target.textContent=compact?'All columns':'Core columns'
+  target.setAttribute('aria-expanded',String(!compact));return
+ }
+ case 'csv':downloadCSV();return notify('CSV download started · '+report().team.name+' · '+(scope?'Season':report().current.title))
+ case 'drill':player=report().rows[i].id;render();$('drill').focus();$('drill').parentNode.scrollIntoView();return
+ case 'backStats':player='';render();toTop();return
  case 'new':
   if(!data.teams.length)return prepare(-1,true)
   return popup('<h2>Choose team</h2>'+data.teams.map((t,j)=>btn(esc(t.name),'play:'+j,'full')).join('')+btn('+ New team','play:-1','full'))
@@ -623,7 +752,10 @@ document.addEventListener('click',ev=>{
  case 'append':{
   const added=$('newNames').value.split('\n').map(n=>n.trim()).filter(Boolean)
   if(!added.length||!added.every(validName))return alert('Enter names up to 80 characters.')
-  roster.players.push(...added.map(member));m.close();break
+  const first=roster.players.length
+  roster.players.push(...added.map(member));m.close();render()
+  const addedRow=document.querySelector('[data-active="'+first+'"]')
+  addedRow.focus({preventScroll:true});addedRow.scrollIntoView({block:'nearest'});return
  }
  case 'rename':return popup('<label>Player name<input id="rename" maxlength="80" value="'+esc(roster.players[i].name)+'"></label>'+btn('Apply','apply:'+i,'primary full')+btn('Remove from roster','remove:'+i,'full'))
  case 'apply':
@@ -635,25 +767,33 @@ document.addEventListener('click',ev=>{
   const step=act==='up'?-1:1,a=roster.players
   let j=i+step
   while(a[j]?.removed)j+=step
-  if(a[j])[a[i],a[j]]=[a[j],a[i]]
+  if(a[j]){
+   [a[i],a[j]]=[a[j],a[i]]
+   render()
+   const arrow=document.querySelector('[data-do="'+act+':'+j+'"]')
+   const focus=arrow.disabled?document.querySelector('[data-do="rename:'+j+'"]'):arrow
+   focus.focus({preventScroll:true});focus.scrollIntoView({block:'nearest'})
+   return
+  }
   break
  }
- case 'cancel':return reset(page===3?3:1)
- case 'start':{
+ case 'cancel':return reset(page===3?3:quickEdit?0:1)
+ case 'playNow':case 'start':{
+  const play=starting||act==='playNow'
   const title=titleText.trim(),active=roster.players.filter(p=>p.active&&!p.removed)
   roster.name=roster.name.trim()
   if(!validName(roster.name)||data.teams.some((t,j)=>j!==teamIndex&&t.name.toLowerCase()===roster.name.toLowerCase()))return alert('Enter a unique team name.')
-  if(starting&&(!validName(title)||!active.length))return alert('Enter a game name and check at least one player.')
+  if(play&&(!validName(title)||!active.length))return alert('Enter a game name and check at least one player.')
   if(commit(()=>{
    if(teamIndex<0)data.teams.push(roster);else data.teams[teamIndex]=roster
-   if(starting)data.current=data.games.push({title,team:roster.id,ids:active.map(p=>p.id),order:active.map(p=>p.name),next:0,events:[],legacy:0,breaks:[],closed:false})-1
-  }))reset(starting?0:3)
+   if(play)data.current=data.games.push({title,team:roster.id,ids:active.map(p=>p.id),order:active.map(p=>p.name),next:0,events:[],legacy:0,breaks:[],closed:false})-1
+  }))reset(play?0:3)
   return
  }
  case 'status':
   if(confirm(g.closed?'Reopen for scoring?':'Finish and lock this game? Any unsaved draft will be discarded. You can reopen later.')&&commit(()=>g.closed=!g.closed))reset(g.closed?3:0)
   return
- case 'open':if(commit(()=>data.current=i))reset(0);return
+ case 'open':if(commit(()=>data.current=i))reset(game().closed?2:0);return
  case 'pick':return popup('<h2>Choose batter</h2>'+g.order.map((x,j)=>btn((j+1)+'. '+nameAt(g,j),'batter:'+j,'full '+(draft.p===j?'chosen':''))).join(''))
  case 'batter':
   if(editing<0&&!commit(()=>g.next=i))return
@@ -707,14 +847,18 @@ document.addEventListener('click',ev=>{
   if(draft.r<0||g.closed)return
   if(draft.moves){
    try{advance(state(),draft)}catch(err){return alert(err.message)}
-   if(suggested&&scorers(draft).length&&draft.moves.length>1&&!confirm('Confirm runs for '+scorers(draft).map(m=>originalName(g,m.p)).join(', ')+' · '+draft.rbi+' RBI?'))return
   }
   if(commit(()=>{
    if(editing>=0)g.events[editing]={...draft}
    else{g.events.push({...draft});g.next=(draft.p+1)%g.order.length}
   })){
    const message=(editing>=0?'Updated':'Saved')+' · '+g.order[draft.p]+' · '+results[draft.r]
-   reset(editing>=0?1:0);notify(message)
+   const logIndex=quickEdit?-1:editing
+   reset(logIndex>=0?1:0);notify(message)
+   if(logIndex>=0){
+    const entry=document.querySelector('[data-do="edit:'+logIndex+'"]')
+    entry.focus({preventScroll:true});entry.closest('.line').scrollIntoView({block:'nearest'})
+   }
   }
   return
  case 'undo':
@@ -724,12 +868,12 @@ document.addEventListener('click',ev=>{
    else{g.next=g.events.pop().p;g.legacy=Math.min(g.legacy,g.events.length)}
   })){reset(0);notify('Undone · '+g.order[g.next])}
   return
- case 'edit':suggested=false;editing=i;draft=structuredClone(g.events[i]);page=0;render();toTop();return
+ case 'editLast':case 'edit':quickEdit=act==='editLast';suggested=false;editing=quickEdit?g.events.length-1:i;draft=structuredClone(g.events[editing]);page=0;render();toTop();return
  case 'scope':scope=i;break
  case 'export':{
   const link=document.createElement('a')
   link.href=URL.createObjectURL(new Blob([JSON.stringify(data)],{type:'application/json'}))
-  link.download='dugout-'+Date.now()+'.json';link.click();setTimeout(()=>URL.revokeObjectURL(link.href),30000);return
+  link.download='dugout-'+Date.now()+'.json';link.click();setTimeout(()=>URL.revokeObjectURL(link.href),30000);return notify('Season JSON requested')
  }
  case 'restore':return $('file').click()
  case 'recover':return backup(localStorage.getItem(key+'-previous'))

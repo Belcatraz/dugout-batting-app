@@ -1,4 +1,4 @@
-const cacheName='dugout-batting-redline-3'
+const cacheName='dugout-batting-redline-4'
 const home=new URL('index.html',self.registration.scope).href
 self.addEventListener('install',event=>event.waitUntil(caches.open(cacheName).then(cache=>cache.add(new Request(home,{cache:'reload'})))))
 self.addEventListener('fetch',event=>{
