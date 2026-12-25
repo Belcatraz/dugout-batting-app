@@ -106,36 +106,166 @@ dialog::backdrop{background:#07131acc}
  .charthead select,.last button{width:100%;max-width:100%}
 }
 @media(max-height:420px){#app{height:auto}.scroll{overflow:visible}}
+
+.slot{gap:4px;margin-bottom:4px}.slot input{width:32px;margin:0}.slot button{min-width:44px}.slot .more{flex:1;text-align:left}
+.board{font-weight:850;font-size:.88rem;border-bottom:1px solid var(--rule);padding:3px 0}
+.scoring .hero{padding:5px 8px}.scoring h1{font-size:1.4rem}
+.scoring .grid{grid-template-columns:repeat(3,1fr);gap:5px}
+.scoring .grid button{text-align:center;padding:4px 1px;min-height:45px;font-size:.85rem;color:var(--ink)}
+.scoring .grid .out{color:var(--red)}
+.scoring .chosen:before{display:none}
+#live{max-height:28dvh;max-width:390px;margin:auto;cursor:crosshair;touch-action:manipulation}
+.runner select{margin:0;width:44%;min-height:44px;padding:4px}
+.runner{margin:4px 0;font-weight:800;font-size:.9rem}
+.save small{display:block;color:inherit;font-size:.81rem}
+.review{overflow:auto}.review table{font-size:.81rem;white-space:nowrap}
+.review th,.review td{padding:5px}.review :is(td,th):first-child{position:sticky;left:0;background:var(--paper);white-space:normal;min-width:74px;max-width:110px}
+.review button{min-height:44px;text-align:left}
+.review tfoot{font-weight:900;border-top:2px solid}
+@container (width < 17rem){.scoring .grid{grid-template-columns:1fr 1fr}.runner select{width:100%}.slot .more{flex-basis:40%}}
+.moves{padding:3px 8px;margin:0}
+.moves .runner{border-top:1px solid #cad0d5;padding-top:3px;margin:0 0 3px}
+.moves .runner select{font-size:.9rem}
+@media(max-height:700px){.moves .runner{border:0;padding:0;margin:1px 0}.moves{padding:1px 6px}}
 </style>
 <main><div id="warning" hidden role="alert"></div><div id="app"></div></main>
 <div id="toast" role="status" hidden></div><dialog id="modal"></dialog>
 <script>
 'use strict'
 const $=id=>document.getElementById(id), key='dugout-v1'
-const results=['Single','Double','Triple','Home run','Out','Reached on error','Walk','Hit by pitch']
-const codes=['1B','2B','3B','HR','OUT','ROE','BB','HBP']
+const results=['Single','Double','Triple','Home run','Out','Reached on error','Walk','Hit by pitch','Strikeout','Fielder’s choice']
+const codes=['1B','2B','3B','HR','OUT','ROE','BB','HBP','K','FC']
 const esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
 const btn=(label,action,cls='',attrs='')=>`<button type="button" class="${cls}" data-do="${action}" ${attrs}>${label}</button>`
 const options=(items,value)=>items.map((x,i)=>`<option value="${i}" ${i===value?'selected':''}>${esc(x)}</option>`).join('')
 const validName=x=>typeof x==='string'&&x.trim()===x&&x.length>0&&x.length<=80
 const index=(n,a)=>Number.isInteger(n)&&n>=0&&n<a.length
 const pointOK=p=>Array.isArray(p)&&p.length===2&&p.every((x,i)=>Number.isFinite(x)&&x>=0&&x<=[320,230][i])
-function validate(d){
- if(d.version!==1||!Array.isArray(d.games)||!(d.games.length?index(d.current,d.games):d.current===-1)||!(d.star===''||validName(d.star)))throw Error('Invalid season')
+
+const uid=()=>crypto.randomUUID?.()||Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,'0')).join('')
+const contact=r=>r<6||r===9
+const member=name=>({id:uid(),name,active:true,removed:false})
+function migrate(d){
+ if(d.version!==1)return d
+ if(!Array.isArray(d.games)||!(d.star===''||validName(d.star)))throw Error('Invalid saved season')
+ const players=[...new Set(d.games.flatMap(g=>g.order))].map(member)
+ const team={id:uid(),name:'Original team',players}
  for(const g of d.games){
-  if(!validName(g.title)||!Array.isArray(g.order)||!g.order.every(validName)||new Set(g.order.map(x=>x.toLowerCase())).size!==g.order.length||!index(g.next,g.order)||!Array.isArray(g.events))throw Error('Invalid game')
-  for(const e of g.events){
-   if(!index(e.p,g.order)||!index(e.r,results)||!Number.isInteger(e.rbi)||e.rbi<0||e.rbi>4||
-   !(e.loc===null||(e.r<6&&pointOK(e.loc)))||
-   !(e.finish==null||(e.r<6&&pointOK(e.finish)))||
-   !(e.misplay==null||(e.r<6&&typeof e.misplay==='boolean')))throw Error('Invalid play')
+  if(!Array.isArray(g.order)||new Set(g.order.map(n=>n.toLowerCase())).size!==g.order.length)throw Error('Invalid original lineup')
+  g.team=team.id;g.ids=g.order.map(n=>players.find(p=>p.name===n).id)
+  g.legacy=g.events.length;g.breaks=[]
+  if(g.events.some(e=>e.moves!==undefined||e.r>7))throw Error('Invalid legacy play')
+ }
+ if(d.star&&!players.some(p=>p.name===d.star))players.push({...member(d.star),active:false,removed:true})
+ return {...d,version:2,teams:players.length?[team]:[],star:players.find(p=>p.name===d.star)?.id||''}
+}
+const runners=s=>s.bases.flatMap((p,b)=>p==null?[]:[{p,from:b+1}])
+
+const crossings=e=>e.moves?.filter(m=>m.to===4)||[]
+const scorers=e=>crossings(e).filter(m=>!isThird(e)||e.third==='tag'&&m.count===true)
+const isThird=e=>e.before+e.moves.filter(m=>m.to===5).length===3
+function credit(preserve=false){
+ const e=draft
+ if(!e.moves)return
+ const n=scorers(e).length
+ if(preserve&&e.manual)return
+ e.manual=false
+ e.rbi=!e.misplay&&!isThird(e)&&(e.r<4||e.r===6&&e.moves.length===4&&n===1)?n:0
+}
+function timing(e,g){
+ if(!isThird(e)||!crossings(e).length)return ''
+ return '<p>What was the third out?</p>'+btn('Force or batter before first · no runs','third:force','full '+(e.third==='force'?'chosen':''))+
+ btn('Tag · check each crossing','third:tag','full '+(e.third==='tag'?'chosen':''))+
+ (e.third==='tag'?e.moves.map((m,i)=>m.to!==4?'':'<p>'+nameAt(g,m.p)+' crossed before the out?</p><div class="pair">'+btn('Yes · counts','yes:'+i,m.count===true?'chosen':'')+btn('No','no:'+i,m.count===false?'chosen':'')+'</div>').join(''):'')
+}
+
+function suggest(s,e){
+ let force=true
+ return [{p:e.p,from:0,to:[1,2,3,4,5,1,1,1,5,1][e.r]},...s.bases.flatMap((p,b)=>{
+  if(p==null){force=false;return []}
+  const advance=e.r<4?e.r+1:[4,8,9].includes(e.r)?0:Number(force)
+  return [{p,from:b+1,to:Math.min(4,b+1+advance)}]
+ })]
+}
+function inning(s){
+ s.bases=[null,null,null];s.outs=0;s.frame++;s.frameRuns=0
+}
+function advance(s,e){
+ const expected=[{p:e.p,from:0},...runners(s)]
+ if(!Array.isArray(e.moves)||e.moves.length!==expected.length||expected.some(({p,from},i)=>e.moves[i]?.p!==p||e.moves[i].from!==from)||e.frame!==s.frame||e.before!==s.outs)
+  throw Error('Later runners or outs would change. Undo affected plays first.')
+ if(s.bases.includes(e.p))throw Error('Batter already on base. Change batter or start a new inning.')
+ const bases=[null,null,null],runs=scorers(e).length
+ const outs=s.outs+e.moves.filter(m=>m.to===5).length
+ if(outs>3)throw Error('Too many outs. Mark stranded runners Left.')
+ if([4,8].includes(e.r)&&e.moves[0].to!==5)throw Error('Check batter result.')
+ if(e.r<3&&e.moves[0].to<e.r+1)throw Error('Batter must reach the hit base or farther.')
+ if(e.r===3&&e.moves.some(m=>m.to!==4))throw Error('All runners score on a home run. Check result.')
+ if(e.r===9&&!e.moves.slice(1).some(m=>m.to===5))throw Error('Select the runner out on the choice.')
+ let last=0
+ for(const {from,to} of e.moves){
+  if(!Number.isInteger(to)||to<Math.max(1,from)||to>6||to===6&&outs!==3)throw Error('Check destinations. Left applies only on the third out.')
+  if(to===5||to===6)continue
+  if(to===last&&to<4)throw Error('Two runners on '+to+'B. Change a destination.')
+  if(to<last)throw Error('A runner cannot pass the runner ahead.')
+  last=to
+ }
+ for(const {p,to} of e.moves)if(to<4)bases[to-1]=p
+ if(outs===3&&crossings(e).length){
+  if(!['force','tag'].includes(e.third)||e.third==='tag'&&crossings(e).some(m=>typeof m.count!=='boolean'))throw Error('Confirm the third out and crossing times.')
+ }else if(e.third)throw Error('Unexpected third out.')
+ if(e.rbi>runs)throw Error('RBI cannot exceed runs scored.')
+ s.outs=outs;s.bases=bases;s.runs+=runs;s.frameRuns+=runs
+ if(outs===3)inning(s)
+}
+function replay(g,end=g.events.length){
+ const s={bases:[null,null,null],frame:1,outs:0,runs:0,frameRuns:0,unknown:!!g.legacy}
+ const breaks=new Set(g.breaks)
+ for(let i=g.legacy;i<=end;i++){
+  if(breaks.has(i)){if(!s.unknown)inning(s);s.unknown=false}
+  if(i<end){
+   if(s.unknown)throw Error('Start a new inning first.')
+   try{advance(s,g.events[i])}catch(err){throw Error('Play '+(i+1)+' · '+err.message)}
   }
+ }
+ return s
+}
+function validate(d){
+ if(d.version!==2||!Array.isArray(d.teams)||!Array.isArray(d.games)||!(d.games.length?index(d.current,d.games):d.current===-1))throw Error('Invalid season')
+ const used=new Set()
+ function identity(x){
+  if(!validName(x.name)||!validName(x.id)||used.has(x.id))throw Error('Invalid identity')
+  used.add(x.id)
+ }
+ for(const t of d.teams){
+  identity(t)
+  if(!Array.isArray(t.players))throw Error('Missing roster')
+  for(const p of t.players){
+   identity(p)
+   if(typeof p.active!=='boolean'||typeof p.removed!=='boolean')throw Error('Invalid player')
+  }
+ }
+ if(d.star!==''&&!d.teams.some(t=>t.players.some(p=>p.id===d.star)))throw Error('Unknown favorite')
+ for(const g of d.games){
+  const t=d.teams.find(x=>x.id===g.team)
+  if(!t||g.closed!=null&&typeof g.closed!=='boolean'||!validName(g.title)||!Array.isArray(g.order)||!g.order.every(validName)||!index(g.next,g.order)||!Array.isArray(g.events)||
+   !Array.isArray(g.ids)||g.ids.length!==g.order.length||new Set(g.ids).size!==g.ids.length||!g.ids.every(id=>t.players.some(p=>p.id===id))||
+   !Number.isInteger(g.legacy)||g.legacy<0||g.legacy>g.events.length||!Array.isArray(g.breaks)||g.breaks.some((n,i)=>!Number.isInteger(n)||n<g.legacy||n>g.events.length||i&&n<=g.breaks[i-1]))throw Error('Invalid game')
+  for(const [i,e] of g.events.entries()){
+   if(!index(e.p,g.order)||!index(e.r,results)||!Number.isInteger(e.rbi)||e.rbi<0||e.rbi>4||
+   i<g.legacy&&e.moves!==undefined||
+   !(e.loc===null||(contact(e.r)&&pointOK(e.loc)))||
+   !(e.finish==null||(contact(e.r)&&pointOK(e.finish)))||
+   !(e.misplay==null||(contact(e.r)&&typeof e.misplay==='boolean')))throw Error('Invalid play')
+  }
+  replay(g)
  }
  return d
 }
-let data={version:1,current:-1,games:[],star:''},snapshot=null,locked=false
+let data={version:2,current:-1,games:[],teams:[],star:''},snapshot=null,locked=false
+
 function warn(msg){$('warning').hidden=false;$('warning').textContent=msg}
-try{snapshot=localStorage.getItem(key);if(snapshot!==null)data=validate(JSON.parse(snapshot))}
+try{snapshot=localStorage.getItem(key);if(snapshot!==null)data=validate(migrate(JSON.parse(snapshot)))}
 catch{locked=true;warn('Cannot read saved data. Saving disabled. Check browser storage or restore a backup.')}
 function commit(change,restore=false){
  const old=structuredClone(data)
@@ -154,7 +284,7 @@ const blank=()=>({p:game()?.next??0,r:-1,rbi:0,loc:null})
 let page=game()?0:3, draft=blank(), editing=-1,scope=0,player='',filter=0,setup=false
 function navigate(i){
  if((editing>=0||draft.r>=0||draft.loc||draft.finish||draft.misplay||draft.rbi||setup)&&!confirm('Discard unsaved changes?'))return
- page=i;editing=-1;draft=blank();setup=false;player='';filter=0;role=0;render();toTop()
+ statsTeam='';statsGame=-1;scope=0;page=i;editing=-1;draft=blank();setup=false;player='';filter=0;role=0;render();toTop()
 }
 function popup(html){$('modal').innerHTML=html+btn('Close','close','full');$('modal').showModal()}
 let toastTimer,role=0
@@ -165,25 +295,53 @@ function notify(text){
 }
 function render(){
  const g=game(),top=document.querySelector('.scroll')?.scrollTop||0
- const save=btn(draft.r<0?'Choose a result':(editing>=0?'Update ':'Save ')+results[draft.r].toLowerCase(),'save','primary save',draft.r<0?'disabled':'')
+ const save=g?.closed?btn('View box score','nav:2','primary save'):draft.r<0?'':btn((editing>=0?'Update ':'Save ')+results[draft.r].toLowerCase()+(draft.moves?'<small>'+scorers(draft).length+' runs · '+draft.rbi+' RBI</small>':''),'save','primary save')
  $('app').innerHTML=`<div class="scroll"><header><div class="brand">DUGOUT <span>SCOREBOOK</span></div>${btn('★ Favorite','favorite')}</header>
  <section>${page===3?games():page===2?stats():page===1?log():score()}</section></div>
- <footer>${page===0?'<div class="dock">'+save+'</div>':''}
+ <footer>${page===0&&save?'<div class="dock">'+save+'</div>':''}
  <nav>${['Score','Log','Stats','Games'].map((x,i)=>btn('<span aria-hidden="true">'+['●','☰','◕','▦'][i]+'</span>'+x,'nav:'+i,page===i?'active':'',!g&&i!==3?'disabled':page===i?'aria-current="page"':'')).join('')}</nav></footer>`
  document.querySelector('.scroll').scrollTop=top
 }
 function toTop(){document.querySelector('.scroll').scrollTop=0}
+
+let roster=null,teamIndex=-1,titleText='',starting=false,statsTeam='',suggested=false
+const teamOf=g=>data.teams.find(t=>t.id===g.team)
+const rosterList=()=>data.teams.flatMap(t=>t.players.map(p=>({...p,label:t.name+' · '+display(t.players,p)})))
+function display(players,p){
+ return p.name+(players.filter(x=>x.name===p.name).length>1?' · '+p.id.slice(0,6):'')
+}
+function originalName(g,i){
+ return g.order[i]+(g.order.filter(x=>x===g.order[i]).length>1?' · '+g.ids[i].slice(0,6):'')
+}
+const nameAt=(g,i)=>esc(originalName(g,i))
+function prepare(i,start,sample=false){
+ teamIndex=i;starting=start;setup=true
+ roster=i>=0?structuredClone(data.teams[i]):{id:uid(),name:sample?'Sample team':'',players:sample?'River Sky Finch Ash Lake Kit Pip Sunny Reed'.split(' ').map(member):[]}
+ titleText='Game '+(data.games.length+1)+' · '+new Date().toLocaleDateString()
+ render();toTop()
+}
+function lineup(){
+ const active=roster.players.filter(p=>!p.removed)
+ return '<h1>'+(starting?'New game':teamIndex<0?'Create team':'Edit team')+'</h1>'+
+ (starting?'<label>Game name<input id="title" maxlength="80" value="'+esc(titleText)+'"></label>':'')+
+ '<label>Team name<input id="teamName" maxlength="80" value="'+esc(roster.name)+'"></label>'+
+ '<h2>Batting order</h2><p class="note">Check who’s playing. Arrows change the saved order. Tap a name to rename or remove. Existing games keep their lineups.</p>'+
+ roster.players.map((p,i)=>p.removed?'':'<div class="row slot"><input type="checkbox" aria-label="Active '+esc(p.name)+'" data-active="'+i+'" '+(p.active?'checked':'')+'>'+
+ btn(esc(display(roster.players,p)),'rename:'+i,'more')+btn('↑','up:'+i,'','aria-label="Move up" '+(p===active[0]?'disabled':''))+btn('↓','down:'+i,'','aria-label="Move down" '+(p===active.at(-1)?'disabled':''))+'</div>').join('')+
+ btn('+ Add players','add','full')+
+ roster.players.map((p,i)=>p.removed?btn('Re-add '+esc(display(roster.players,p)),'readd:'+i,'full more'):'').join('')+
+ btn(starting?'Start game':'Save team','start','primary full save')+btn('Cancel','cancel','full')
+}
 function games(){
- if(setup)return `<h1>New game</h1><label>Game name<input id="title" maxlength="80" value="Game ${data.games.length+1} · ${new Date().toLocaleDateString()}"></label>
- <label>Batting order · one player per line<textarea rows="7" id="order" placeholder="Enter players here">${esc(game()?.order.join('\n')||'')}</textarea></label>
- <p class="note">Move lines to reorder. Use the same unique name or nickname each game for season stats. Order locks at start. Use Change to skip or switch batters.</p>
- ${btn('Start game','start','primary full save')}${btn('Cancel','cancel','full')}`
+ if(setup)return lineup()
  return `<h1>${game()?'Season games':'Ready for first pitch?'}</h1>
- ${btn('+ New game','new','primary full save')}
- ${!game()?btn('Fill sample lineup','sample','full')+'<p class="note">Sample names are fictional. Starting a game adds it to this season.</p>':''}
- ${data.games.map((g,i)=>btn(esc(g.title)+'<small>'+g.events.length+' plays · '+(data.current===i?'Current':'Open')+'</small>','open:'+i,'game full '+(data.current===i?'chosen':''))).reverse().join('')}
+ ${game()&&!game().closed?btn('Resume · '+esc(game().title),'open:'+data.current,'primary full save'):''}
+ ${btn('+ New game','new','full')}
+ <div class="panel"><h2>Saved teams</h2>${data.teams.map((t,i)=>'<div class="row">'+btn(esc(t.name)+' · Play','play:'+i,'full')+btn('Edit','team:'+i)+'</div>').join('')}${btn('+ Create team','team:-1','full more')}</div>
+ ${!data.teams.length?btn('Fill sample lineup','sample','full')+'<p class="note">Sample names are fictional. Starting a game adds it to this season.</p>':''}
+ ${data.games.map((g,i)=>btn(esc(g.title)+'<small>'+esc(teamOf(g).name)+' · '+g.events.length+' plays · '+(g.closed?'Finished · View':data.current===i?'Active · Resume':'In progress · Open')+'</small>','open:'+i,'game full '+(data.current===i?'chosen':''))).reverse().join('')}
  <div class="panel"><h2>Season backup</h2><p class="note">Saved in this browser only. Export after each game and before clearing browser data. A backup includes player names.</p>
- ${btn('Export JSON','export','full',''+(!game()||locked?'disabled':''))}${btn('Restore from file','restore','full')}
+ ${btn('Export JSON','export','full',''+(!data.teams.length||locked?'disabled':''))}${btn('Restore from file','restore','full')}
  <input type="file" id="file" accept=".json,application/json" style="display:none">
  ${btn('Recover pre-restore copy','recover','full')}</div>`
 }
@@ -198,25 +356,57 @@ function zone([x,y]){
 function details(e){
  return [e.loc&&labels[kind(e)]+' · '+zone(e.loc),e.finish&&'Finish · '+zone(e.finish),e.misplay&&'Misplay · extra travel'].filter(Boolean).join('<br>')
 }
+
+const state=()=>replay(game(),editing<0?game().events.length:editing)
+const tracking=()=>editing<0||editing>=game().legacy
+const dest=['','1B','2B','3B','Scored','Out','Left on base']
+function propose(){
+ if(!tracking()||draft.r<0)return
+ const s=state()
+ draft.moves=suggest(s,draft);draft.frame=s.frame;draft.before=s.outs
+ delete draft.third;suggested=true;credit()
+}
+function decisions(g,e,s){
+ if(!e.moves)return '<small>Older play · runners unknown. Original RBI can be corrected.</small>'
+ const third=s.outs+e.moves.filter(m=>m.to===5).length>=3
+ const rows=e.moves.map(({p,from,to},i)=>{
+  const picks=from?[from,...[1,2,3].filter(n=>n>from),4,5,...(third||to===6?[6]:[])]:[4,8].includes(e.r)?[5]:e.r===3?[4]:[1,2,3,4,5].filter(n=>e.r>=4||n>e.r)
+  return '<div class="row runner"><span>'+nameAt(g,p)+' <small>· '+(from?from+'B':'Bat')+'</small></span><select aria-label="Destination for '+nameAt(g,p)+'" data-run="'+i+'">'+picks.map(n=>'<option value="'+n+'" '+(n===to?'selected':'')+'>'+(n===from?'Hold · '+n+'B':dest[n])+'</option>').join('')+'</select></div>'
+ }).join('')
+ let error=''
+ try{advance(structuredClone(s),e)}catch(err){error=err.message}
+ return '<div class="panel moves"><div class="row"><b>'+(suggested?'Suggested · check':'Destinations')+'</b>'+btn('Reset picks','suggest','more')+'</div>'+rows+
+ (third?'<small>Third out clears bases.</small>'+timing(e,g):'')+
+ (error?'<p class="red" role="alert">'+esc(error)+'</p>':'')+'</div>'
+}
 function score(){
- const g=game(),e=draft,last=g.events.at(-1)
- return `<div class="scoring"><div class="hero"><div class="num">${e.p+1}</div><div><div class="tag">${editing>=0?'Edit play '+(editing+1):'At bat · '+(e.p+1)+' / '+g.order.length}</div><h1>${esc(g.order[e.p])}${g.order[e.p]===data.star?' ★':''}</h1>
- <small>${editing>=0?'Correction':'Next batter: '+esc(g.order[(e.p+1)%g.order.length])}</small></div>${btn('Change','pick')}</div>
- <div class="grid">${[0,1,2,3,5,4].map(i=>btn('<b>'+(i===5?'E':codes[i])+'</b>'+(i===5?'On error':results[i]),'result:'+i,(e.r===i?'chosen ':'')+(i===4?'out':''),'aria-pressed="'+(e.r===i)+'"')).join('')}</div>
- ${e.r===5?'<small>Reached on error adds an at-bat but no hit. No defensive details needed.</small>':''}
- <div class="details"><div class="step">${btn('−','minus','','aria-label="Decrease RBI"')}<strong>${e.rbi} RBI</strong>${btn('+','plus','','aria-label="Increase RBI"')}</div>
- ${e.r<6?btn(e.loc?'First ✓ · '+zone(e.loc)+'<small>'+labels[kind(e)]+'</small>':'First ball spot<small>Optional · tap to mark</small>','location','optional '+(e.loc?'marked':''))+
- btn(e.finish?'Finish ✓ · '+zone(e.finish)+'<small>Stopped or recovered</small>':'Finish spot<small>Optional · recovery</small>','finish','optional '+(e.finish?'marked':''))+
- btn((e.misplay?'✓ Misplay':'Misplay?')+'<small>Ball went farther</small>','misplay','optional '+(e.misplay?'flagged':''),'aria-pressed="'+!!e.misplay+'"'):btn(results[e.r]+' ✓','more','optional flagged')}
- </div>
- <div class="last">${btn('Walk / Hit by pitch','more','more')}
- ${editing>=0?btn('Cancel edit','cancel'):last?btn('Undo last','undo'):''}</div>
- <small>${last?'Last: '+esc(g.order[last.p])+' · '+codes[last.r]+' · '+last.rbi+' RBI &nbsp; / &nbsp; ':''}${esc(g.title)}</small></div>`
+ const g=game(),e=draft,last=g.events.at(-1),s=state()
+ if(g.closed)return '<h1>'+esc(g.title)+'</h1><p>Finished · scoring locked</p>'+btn('Reopen game','status','full')
+ const end=g.breaks.includes(g.events.length)
+ const tools=editing>=0?btn('Cancel edit','cancel','full'):'<div class="row">'+(last||end?btn(end?'Undo inning':'Undo last','undo','more'):'')+(!end?btn('New inning','inning','more'):'')+btn('Finish game','status','more')+'</div>'
+ if(s.unknown&&editing<0)return '<h1>'+esc(g.title)+'</h1><p>Older plays have no runner records. Start a fresh inning to track bases, outs and runs. Previous runs remain unknown.</p>'+tools
+ const live=e.r<0
+ return `<div class="scoring">
+ <div class="hero"><div class="num">${e.p+1}</div><div><div class="tag">${editing>=0?'Edit play '+(editing+1):'At bat · Next '+nameAt(g,(e.p+1)%g.order.length)}</div><h1>${nameAt(g,e.p)}${g.ids[e.p]===data.star?' ★':''}</h1></div>${btn('Change','pick')}</div>
+ <div class="board">${s.unknown?'Older play · inning unknown':(g.legacy?'Tracked ':'')+'Inning '+s.frame+' · '+s.outs+' out · '+s.runs+' runs ('+s.frameRuns+' this inning)'}
+ ${live?'<br><small>'+(runners(s).map(m=>m.from+'B '+nameAt(g,m.p)).join(' · ')||'Bases empty')+'</small>':''}</div>
+ ${live?`<div>${field(e.loc?[{loc:e.loc,type:kind(e)}]:[],true).replace('id="field"','id="live"')}
+ <div class="row"><small role="status">${e.loc?'✓ '+zone(e.loc):'Tap first spot or skip to result'}</small>${btn(e.locKind==='landing'?'Landing ⇄':'First fielded ⇄','toggle','more')}</div></div>`:''}
+ ${!live?decisions(g,e,s)+
+ '<div class="step">'+btn('−','minus','','aria-label="Decrease RBI"')+'<strong>'+e.rbi+' RBI · '+(e.moves&&!e.manual&&e.rbi?'suggested':'manual')+'</strong>'+btn('+','plus','','aria-label="Increase RBI"')+'</div>':''}
+ ${!live?'<div class="tag">Change result · resets destinations</div>':''}
+ <div class="grid">${['Single','Double','Triple','Home run','Out','On error','Walk','Hit batter','Strikeout'].map((x,i)=>btn(x,'result:'+i,(e.r===i?'chosen ':'')+([4,8].includes(i)?'out':''),'aria-pressed="'+(e.r===i)+'"')).join('')}</div>
+ ${runners(s).length||e.r===9?btn('Runner out · batter safe (choice)','result:9',e.r===9?'chosen':'more'):''}
+ ${!live? (contact(e.r)?'<div class="pair">'+btn(e.loc?labels[kind(e)]+' · '+zone(e.loc):'Add first spot','location','optional')+btn(e.finish?'Finish · '+zone(e.finish):'Add finish spot','finish','optional')+btn(e.misplay?'✓ Misplay':'Misplay?','misplay','optional '+(e.misplay?'flagged':''))+btn('Back to field','unpick','more')+'</div>':btn('Back to field','unpick','more')):''}
+ ${tools}<small>${esc(teamOf(g).name)} · ${esc(g.title)}${last?' · Last '+nameAt(g,last.p)+' '+codes[last.r]:''}</small></div>`
 }
 function log(){
  const g=game()
- return '<h1>'+esc(g.title)+'</h1><p class="note">'+g.events.length+' plays · Latest first. Corrections keep the live batting order.</p>'+g.events.map((e,i)=>`<div class="line row"><div><strong>${i+1}. ${esc(g.order[e.p])}${g.order[e.p]===data.star?' ★':''}</strong><small><b class="red">${codes[e.r]}</b> · ${results[e.r]} · ${e.rbi} RBI</small><small>${details(e)}</small></div>${btn('Edit','edit:'+i)}</div>`).reverse().join('')
+ return '<h1>'+esc(g.title)+'</h1><p class="note">'+g.events.length+' plays · '+replay(g).runs+' tracked runs'+(g.legacy?' · Older runs unknown':'')+'</p>'+g.events.map((e,i)=>`<div class="line row"><div><strong>${i+1}. ${nameAt(g,e.p)}${g.ids[e.p]===data.star?' ★':''}</strong><small><b class="red">${results[e.r]}</b> · ${e.rbi} RBI</small>
+ ${e.moves?'<b>'+(g.legacy?'Tracked inning ':'Inning ')+e.frame+' · '+scorers(e).length+' runs</b><small>'+e.moves.map(m=>nameAt(g,m.p)+' → '+(m.to===4&&!scorers(e).includes(m)?'Crossed · no run':dest[m.to])).join('<br>')+'</small>':'<small>Inning and runs unknown</small>'}
+ <small>${details(e)}</small></div>${g.closed?'':btn('Edit','edit:'+i)}</div>`).reverse().join('')
 }
+
 function field(points,interactive=false){
  // Cluster nearby marks for display only. Keep original coordinates for zone totals.
  const groups=[]
@@ -257,7 +447,7 @@ function picker(){
 }
 function totals(events){
  let H=0,AB=0,RBI=0,XBH=0
- for(const e of events){H+=e.r<4;AB+=e.r<6;RBI+=e.rbi;XBH+=e.r>0&&e.r<4}
+ for(const e of events){H+=e.r<4;AB+=contact(e.r)||e.r===8;RBI+=e.rbi;XBH+=e.r>0&&e.r<4}
  return {H,AB,AVG:AB?(H/AB).toFixed(3).replace(/^0/,''):'—',RBI,XBH}
 }
 const views=['First spots','Observed landing','First fielded / caught','Finish / recovery','Misplay flags','Legacy spots']
@@ -280,28 +470,84 @@ function zones(points){
  }
  return [...counts.values()].sort((a,b)=>b.n-a.n)
 }
+
+let statsGame=-1,sortBy='order'
+const sorts=['order','Player','AVG','H','PA','R','RBI','XBH']
+const columns=['Player','PA','AB','H','AVG','R','RBI','XBH','1B','2B','3B','HR']
+function report(){
+ const team=data.teams.find(t=>t.id===statsTeam)||teamOf(game())
+ statsTeam=team.id
+ const list=data.games.filter(g=>g.team===team.id)
+ const current=list[statsGame]|| (list.includes(game())?game():list.at(-1))
+ const gs=scope?list:current?[current]:[]
+ const ids=[...new Set(gs.flatMap(g=>g.ids))]
+ const rows=ids.map(id=>{
+  const p=team.players.find(x=>x.id===id)
+  return {id,Player:scope?display(team.players,p):originalName(current,current.ids.indexOf(id)),events:[],runs:0,unknown:false,known:false}
+ })
+ const all={Player:'Team',events:[],runs:0,unknown:false,known:false}
+ for(const g of gs){
+  const order=g.ids.map(id=>rows.find(r=>r.id===id))
+  for(const row of [all,...order]){
+   row.unknown||=!!g.legacy;row.known||=!g.legacy||g.events.length>g.legacy
+  }
+  for(const e of g.events){
+   all.events.push(e);order[e.p].events.push(e)
+   for(const m of scorers(e)){order[m.p].runs++;all.runs++}
+  }
+ }
+ for(const x of [...rows,all]){
+  Object.assign(x,totals(x.events),{PA:x.events.length,R:x.unknown?x.known?x.runs+'*':'—':x.runs})
+  for(let i=0;i<4;i++)x[codes[i]]=x.events.filter(e=>e.r===i).length
+ }
+ if(sortBy!=='order')rows.sort((a,b)=>sortBy==='Player'?a.Player.localeCompare(b.Player):sortBy==='R'?b.runs-a.runs:(Number(b[sortBy])||0)-(Number(a[sortBy])||0))
+ return {team,list,current,gs,rows,all}
+}
+function downloadCSV(){
+ const {team,current,rows,all}=report()
+ const cell=v=>'"'+String(v).replace(/^[\s\u0000-\u001f]*[=+@\-＝＋＠－]|^[\t\r\n]/,x=>"'"+x).replaceAll('"','""')+'"'
+ const lines=[['Team','Scope',...columns],...[...rows,all].map(r=>[team.name,scope?'Season':current.title,...columns.map(k=>r[k])])]
+ const a=document.createElement('a')
+ a.download='batting-'+Date.now()+'.csv'
+ a.href=URL.createObjectURL(new Blob(['\uFEFF'+lines.map(row=>row.map(cell).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'}))
+ a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000)
+}
 function stats(){
- const gs=scope?data.games:[game()]
- const names=['',...new Set(gs.flatMap(g=>g.order))]
- if(!names.includes(player))player=''
- const events=gs.flatMap(g=>g.events.filter(e=>!player||g.order[e.p]===player))
- const matched=events.filter(e=>e.r<6&&(!filter||(filter===1?e.r<4:e.r===filter-2)))
+ const {team,list,current,gs,rows,all}=report()
+ const selected=rows.find(r=>r.id===player)||all
+ player=selected.id||''
+ const events=selected.events
+ const matched=events.filter(e=>contact(e.r)&&(!filter||(filter===1?e.r<4:e.r===(filter===8?9:filter-2))))
+ const row=(r,i)=>'<tr>'+columns.map(k=>'<td>'+(k==='Player'&&r!==all?btn(esc(r.Player),'drill:'+i,'more'):esc(r[k]))+'</td>').join('')+'</tr>'
+ const innings=new Map()
+ if(!scope&&current)for(const e of current.events)if(e.moves)innings.set(e.frame,(innings.get(e.frame)||0)+scorers(e).length)
+ const teams=data.teams.filter(t=>data.games.some(g=>g.team===t.id))
+ const box=`<label>Team<select id="statsTeam">${options(teams.map(t=>t.name),teams.indexOf(team))}</select></label>
+ <div class="switch">${['Game','Season'].map((x,i)=>btn(x,'scope:'+i,i===scope?'chosen':'')).join('')}</div>
+ ${scope?'<p>'+gs.length+' games</p>':'<select id="statsGame" aria-label="Game">'+options(list.map(g=>g.title),list.indexOf(current))+'</select>'}
+ ${innings.size?'<p><b>Runs by '+(all.unknown?'tracked ':'')+'inning</b><br>'+[...innings].map(([i,n])=>'In '+i+' · <b>'+n+'</b>').join(' &nbsp; / &nbsp; ')+'</p>':''}
+ <div class="board">${all.H} hits / ${all.AB} AB · ${all.AVG} AVG · ${all.R} runs · ${all.RBI} RBI</div>
+ <div class="charthead"><h2>Batting</h2><select id="sort" aria-label="Sort batting">${options(sorts.map(k=>'Sort · '+k),sorts.indexOf(sortBy))}</select></div>
+ <small>Tap a player for details. Swipe table for more.</small>
+ <div class="review"><table><thead><tr>${columns.map(k=>'<th>'+k+'</th>').join('')}</tr></thead><tbody>${rows.map(row).join('')}</tbody><tfoot>${row(all)}</tfoot></table></div>
+ ${all.unknown?'<p class="note">Older runs and innings unknown (—). * counts tracked runs only.</p>':''}
+ ${btn('Download batting CSV','csv','full more')}
+ <h2 id="drill">Spot breakdown</h2><select id="player" aria-label="Team or player">${options(['Whole team',...rows.map(r=>r.Player)],rows.indexOf(selected)+1)}</select>`
+
  const flags=matched.filter(e=>e.misplay)
  const flaggedSet=new Set(flags)
- const flaggedList=role===4?gs.map(g=>g.events.map((e,i)=>flaggedSet.has(e)?`<div class="panel"><small>${esc(g.title)} · Play ${i+1}</small><h2>${esc(g.order[e.p])} · ${results[e.r]}</h2>
+ const flaggedList=role===4?gs.map(g=>g.events.map((e,i)=>flaggedSet.has(e)?`<div class="panel"><small>${esc(g.title)} · Play ${i+1}</small><h2>${nameAt(g,e.p)} · ${results[e.r]}</h2>
  <small>${details(e)}${e.finish?'':'<br>Finish not recorded'}</small></div>`:'').join('')).join(''):''
  const eligible=role===4?flags:matched,points=mapped(eligible,role)
  const {H,AB,AVG,RBI,XBH}=totals(events)
  const legend=['● First fielded / caught &nbsp; ◆ Landing','◆ Observed landing','● First fielded / caught','■ Finish / recovery','■ Finish on flagged plays','▲ Unknown original meaning'][role]
  const counts=zones(points)
- return `<div class="switch">${['Game','Season'].map((x,i)=>btn(x,'scope:'+i,i===scope?'chosen':'')).join('')}</div>
- <small>${scope?gs.length+' games':esc(game().title)}</small>
- <select id="player" aria-label="Team or player">${options(names.map(x=>x||'Whole team'),names.indexOf(player))}</select>
- <div class="metrics">${Object.entries({AVG,H,AB,PA:events.length,RBI,XBH}).map(([k,v])=>`<div class="metric"><small>${k}</small><strong>${v}</strong></div>`).join('')}</div>
- <div class="charthead"><h2>Spray chart</h2><select aria-label="Chart result" id="filter">${options(['All results','Hits only',...results.slice(0,6)],filter)}</select></div>
+ return `${box}
+ <div class="metrics">${Object.entries({AVG,H,AB,PA:events.length,R:selected.R,RBI,XBH}).map(([k,v])=>`<div class="metric"><small>${k}</small><strong>${v}</strong></div>`).join('')}</div>
+ <div class="charthead"><h2>Spray chart</h2><select aria-label="Chart result" id="filter">${options(['All results','Hits only',...results.slice(0,6),results[9]],filter)}</select></div>
  <select aria-label="Point type" id="role">${options(views,role)}</select>
  ${field(points)}<div class="legend" style="color:${role===5?'#394353':role>=3?'#135628':'var(--blue)'}">${legend}</div>
- <p class="note"><strong>${points.length} / ${eligible.length} ${role===4?'flagged plays':'matching AB'} mapped</strong> · ${matched.length?flags.length+' flagged in '+matched.length+' AB':'No matching at-bats'}</p>
+ <p class="note"><strong>${points.length} / ${eligible.length} ${role===4?'flagged plays':'matching balls in play'} mapped</strong> · ${matched.length?flags.length+' flagged in '+matched.length+' balls in play':'No matching contact'}</p>
  <p class="note">Numbers group nearby spots. Dashed red rings mark extra travel. ${role===0?'First spots combine the two labeled observations. Filter above to separate them.':role===5?'Older locations have no confirmed meaning.':'Zones are approximate.'}</p>
  ${role!==5&&mapped(matched,5).length?btn('View legacy spots ('+mapped(matched,5).length+')','legacy','full'):''}
  <div class="panel"><h2>${role===3||role===4?'Recovery zones':'Mapped zones'}</h2>
@@ -315,8 +561,8 @@ function stats(){
 }
 function backup(raw){
  try{
-  const d=validate(JSON.parse(raw))
-  if(!d.games.length)throw Error('Empty backup')
+  const d=validate(migrate(JSON.parse(raw)))
+  if(!d.games.length&&!d.teams.length)throw Error('Empty backup')
   if(confirm('Replace this season with '+d.games.length+' games and '+d.games.reduce((n,g)=>n+g.events.length,0)+' plays? The previous season will stay available as one recovery copy.')&&commit(()=>data=d,true))reset(3)
  }catch{alert('Invalid backup. Nothing changed.')}
 }
@@ -326,11 +572,31 @@ document.addEventListener('change',async ev=>{
  if(t.id==='file'&&t.files.length){
   try{backup(await t.files[0].text())}catch{alert('Cannot read file.')}t.value=''
  }
- if(t.id==='player'){player=t.selectedIndex?t.selectedOptions[0].textContent:'';render()}
+ 
+ if(t.id==='player'){player=report().rows[t.selectedIndex-1]?.id||'';render()}
+ if(t.id==='statsTeam'){statsTeam=data.teams.filter(x=>data.games.some(g=>g.team===x.id))[+t.value].id;statsGame=-1;player='';render()}
+ if(t.id==='statsGame'){statsGame=+t.value;player='';render()}
+ if(t.id==='sort'){sortBy=sorts[+t.value];render()}
+ if(t.dataset.run!=null){
+  draft.moves[+t.dataset.run].to=+t.value;delete draft.third
+  draft.moves.forEach(m=>delete m.count);suggested=false;credit(true);render()
+ }
+ if(t.dataset.active!=null)roster.players[+t.dataset.active].active=t.checked
+
  if(t.id==='role'){role=+t.value;render()}
  if(t.id==='filter'){filter=+t.value;render()}
 })
+document.addEventListener('input',({target:t})=>{
+ if(t.id==='title')titleText=t.value
+ if(t.id==='teamName')roster.name=t.value
+})
 document.addEventListener('click',ev=>{
+ const live=ev.target.closest('#live')
+ if(live){
+  const p=new DOMPoint(ev.clientX,ev.clientY).matrixTransform(live.getScreenCTM().inverse())
+  draft.loc=[Math.max(0,Math.min(320,Math.round(p.x))),Math.max(0,Math.min(230,Math.round(p.y)))]
+  draft.locKind||='fielded';render();return
+ }
  const target=ev.target.closest('[data-do]')
  if(ev.target.closest('#field')){
   const svg=$('field'),p=new DOMPoint(ev.clientX,ev.clientY).matrixTransform(svg.getScreenCTM().inverse())
@@ -341,43 +607,80 @@ document.addEventListener('click',ev=>{
  if(!target)return
  $('toast').hidden=true
  const [act,arg]=target.dataset.do.split(':'),i=Number(arg),g=game(),m=$('modal')
- const names=[...new Set(data.games.flatMap(x=>x.order))]
+
+ const names=rosterList()
  switch(act){
  case 'nav':return navigate(i)
  case 'close':return m.close()
- case 'new':case 'sample':
-  setup=true;render();toTop()
-  if(act==='sample')$('order').value='River\nSky\nFinch\nAsh\nLake\nKit\nPip\nSunny\nReed'
-  return
+ case 'csv':return downloadCSV()
+ case 'drill':player=report().rows[i].id;render();$('drill').scrollIntoView();return
+ case 'new':
+  if(!data.teams.length)return prepare(-1,true)
+  return popup('<h2>Choose team</h2>'+data.teams.map((t,j)=>btn(esc(t.name),'play:'+j,'full')).join('')+btn('+ New team','play:-1','full'))
+ case 'sample':return prepare(-1,true,true)
+ case 'team':case 'play':m.close();return prepare(i,act==='play')
+ case 'add':return popup('<label>One player per line<textarea id="newNames" rows="5"></textarea></label><small>Use Re-add for a returning player. Matching names create separate records.</small>'+btn('Add to lineup','append','primary full'))
+ case 'append':{
+  const added=$('newNames').value.split('\n').map(n=>n.trim()).filter(Boolean)
+  if(!added.length||!added.every(validName))return alert('Enter names up to 80 characters.')
+  roster.players.push(...added.map(member));m.close();break
+ }
+ case 'rename':return popup('<label>Player name<input id="rename" maxlength="80" value="'+esc(roster.players[i].name)+'"></label>'+btn('Apply','apply:'+i,'primary full')+btn('Remove from roster','remove:'+i,'full'))
+ case 'apply':
+  if(!validName($('rename').value.trim()))return alert('Enter a name.')
+  roster.players[i].name=$('rename').value.trim();m.close();break
+ case 'remove':case 'readd':
+  roster.players[i].removed=act==='remove';roster.players[i].active=act==='readd';m.close();break
+ case 'up':case 'down':{
+  const step=act==='up'?-1:1,a=roster.players
+  let j=i+step
+  while(a[j]?.removed)j+=step
+  if(a[j])[a[i],a[j]]=[a[j],a[i]]
+  break
+ }
  case 'cancel':return reset(page===3?3:1)
  case 'start':{
-  const title=$('title').value.trim(),order=$('order').value.split('\n').map(x=>x.trim()).filter(Boolean)
-  if(!title||!order.length||!order.every(validName)||new Set(order.map(x=>x.toLowerCase())).size!==order.length)return alert('Enter a game title and unique players, up to 80 characters each.')
-  if(commit(()=>{data.current=data.games.push({title,order,next:0,events:[]})-1}))reset(0)
+  const title=titleText.trim(),active=roster.players.filter(p=>p.active&&!p.removed)
+  roster.name=roster.name.trim()
+  if(!validName(roster.name)||data.teams.some((t,j)=>j!==teamIndex&&t.name.toLowerCase()===roster.name.toLowerCase()))return alert('Enter a unique team name.')
+  if(starting&&(!validName(title)||!active.length))return alert('Enter a game name and check at least one player.')
+  if(commit(()=>{
+   if(teamIndex<0)data.teams.push(roster);else data.teams[teamIndex]=roster
+   if(starting)data.current=data.games.push({title,team:roster.id,ids:active.map(p=>p.id),order:active.map(p=>p.name),next:0,events:[],legacy:0,breaks:[],closed:false})-1
+  }))reset(starting?0:3)
   return
  }
+ case 'status':
+  if(confirm(g.closed?'Reopen for scoring?':'Finish and lock this game? Any unsaved draft will be discarded. You can reopen later.')&&commit(()=>g.closed=!g.closed))reset(g.closed?3:0)
+  return
  case 'open':if(commit(()=>data.current=i))reset(0);return
- case 'pick':return popup('<h2>Choose batter</h2>'+g.order.map((x,j)=>btn((j+1)+'. '+esc(x),'batter:'+j,'full '+(draft.p===j?'chosen':''))).join(''))
+ case 'pick':return popup('<h2>Choose batter</h2>'+g.order.map((x,j)=>btn((j+1)+'. '+nameAt(g,j),'batter:'+j,'full '+(draft.p===j?'chosen':''))).join(''))
  case 'batter':
   if(editing<0&&!commit(()=>g.next=i))return
-  draft.p=i;m.close();break
+  draft.p=i;if(draft.moves)draft.moves[0].p=i;m.close();break
  case 'favorite':
-  if(!names.length)return alert('Start a game first, then pick your favorite player.')
-  if(!data.star) return popup('<h2>Star a player</h2>'+names.map((x,j)=>btn(esc(x),'star:'+j,'full')).join(''))
-  return popup('<h2>★ '+esc(data.star)+'</h2>'+btn('Season stats','starstats','primary full')+(g.order.includes(data.star)&&page===0?btn('Select as batter','batter:'+g.order.indexOf(data.star),'full'):'')+btn('Remove star','star:-1','full'))
- case 'star':if(commit(()=>data.star=names[i]||''))m.close();if(setup)return;break
+  if(!names.length)return alert('Add a player first.')
+  if(!data.star)return popup('<h2>Star a player</h2>'+names.map((x,j)=>btn(esc(x.label),'star:'+j,'full')).join(''))
+  return popup('<h2>★ '+esc(names.find(x=>x.id===data.star).label)+'</h2>'+(data.games.some(x=>x.ids.includes(data.star))?btn('Season stats','starstats','primary full'):'')+(g?.ids.includes(data.star)&&page===0&&!g.closed?btn('Select as batter','batter:'+g.ids.indexOf(data.star),'full'):'')+btn('Remove star','star:-1','full'))
+ case 'star':if(commit(()=>data.star=names[i]?.id||''))m.close();if(setup)return;break
  case 'starstats':
   m.close()
   if((setup||editing>=0||draft.r>=0||draft.rbi||draft.loc||draft.finish||draft.misplay)&&!confirm('Discard unsaved changes?'))return
-  reset(2);scope=1;player=data.star;break
- case 'more':return popup(btn('Walk','result:6','full')+btn('Hit by pitch','result:7','full'))
+  reset(2);scope=1;player=data.star;statsTeam=data.games.find(x=>x.ids.includes(player)).team;break
+ case 'toggle':draft.locKind=draft.locKind==='landing'?'fielded':'landing';break
+ case 'unpick':draft.r=-1;delete draft.moves;if(tracking())draft.rbi=0;render();toTop();return
  case 'result':
-  m.close();draft.r=i
-  if(i>=6){draft.loc=null;delete draft.locKind;delete draft.finish;delete draft.misplay}
-  break
- case 'minus':draft.rbi=Math.max(0,draft.rbi-1);break
- case 'plus':draft.rbi=Math.min(4,draft.rbi+1);break
- case 'misplay':draft.misplay=!draft.misplay;break
+  if(draft.r===i)return
+  draft.r=i
+  if(!contact(i)){draft.loc=null;delete draft.locKind;delete draft.finish;delete draft.misplay}
+  propose();render();toTop();return
+ case 'suggest':propose();break
+ case 'third':draft.third=arg;draft.moves.forEach(m=>delete m.count);credit(true);break
+ case 'yes':case 'no':draft.moves[i].count=act==='yes';credit(true);break
+ case 'minus':draft.manual=true;draft.rbi=Math.max(0,draft.rbi-1);break
+ case 'plus':draft.manual=true;draft.rbi=Math.min(draft.moves?scorers(draft).length:4,draft.rbi+1);break
+ case 'misplay':draft.misplay=!draft.misplay;credit(true);break
+
  case 'legacy':role=5;break
  case 'location':case 'finish':
   picking=act==='location'?'loc':'finish'
@@ -397,8 +700,15 @@ document.addEventListener('click',ev=>{
    else if(meaning!=='legacy')draft.locKind=meaning
   }
   m.close();break
+ case 'inning':
+  if(confirm('Start a new inning with empty bases and zero outs? This discards any unsaved play and keeps the batting order.')&&commit(()=>g.breaks.push(g.events.length)))reset(0)
+  return
  case 'save':
-  if(draft.r<0)return
+  if(draft.r<0||g.closed)return
+  if(draft.moves){
+   try{advance(state(),draft)}catch(err){return alert(err.message)}
+   if(suggested&&scorers(draft).length&&draft.moves.length>1&&!confirm('Confirm runs for '+scorers(draft).map(m=>originalName(g,m.p)).join(', ')+' · '+draft.rbi+' RBI?'))return
+  }
   if(commit(()=>{
    if(editing>=0)g.events[editing]={...draft}
    else{g.events.push({...draft});g.next=(draft.p+1)%g.order.length}
@@ -409,9 +719,12 @@ document.addEventListener('click',ev=>{
   return
  case 'undo':
   if((draft.r>=0||draft.rbi||draft.loc||draft.finish||draft.misplay)&&!confirm('Discard pending result and undo last play?'))return
-  if(commit(()=>g.next=g.events.pop().p)){reset(0);notify("Undone · "+g.order[g.next])}
+  if(commit(()=>{
+   if(g.breaks.at(-1)===g.events.length)g.breaks.pop()
+   else{g.next=g.events.pop().p;g.legacy=Math.min(g.legacy,g.events.length)}
+  })){reset(0);notify('Undone · '+g.order[g.next])}
   return
- case 'edit':editing=i;draft={...g.events[i]};page=0;render();toTop();return
+ case 'edit':suggested=false;editing=i;draft=structuredClone(g.events[i]);page=0;render();toTop();return
  case 'scope':scope=i;break
  case 'export':{
   const link=document.createElement('a')
